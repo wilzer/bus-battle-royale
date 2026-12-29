@@ -15,7 +15,9 @@ func block(f,p,size,tint):
 		batches[tint]=[]
 	batches[tint].append(f*Transform3D(Basis.from_scale(size),p))
 
-func build(zone,loop):
+var bays=[]
+
+func build(zone,loop,passengers):
 	closed=loop
 	var rng=RandomNumberGenerator.new()
 	rng.seed=421+zone
@@ -58,20 +60,31 @@ func build(zone,loop):
 	block(Transform3D.IDENTITY,Vector3(0,-14,-900),Vector3(6000,8,6000),["374868","28895a","478658","16c1df"][zone])
 	for i in 7:
 		var f=frame(length*(i+1)/7)
+		if i<6 and passengers:
+			for side in [-6,6]:
+				var bay=MeshInstance3D.new()
+				bay.mesh=BoxMesh.new()
+				bay.mesh.size=Vector3(5.8,.04,12)
+				bay.material_override=StandardMaterial3D.new()
+				bay.material_override.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+				bay.transform=f.translated_local(Vector3(side,.13,3))
+				add_child(bay)
+				bays.append(bay)
 		var ink="ffda24" if i<6 else "ffffff"
-		for s in [-11,11]:
-			block(f,Vector3(s,4,0),Vector3(.85,8,1),ink)
-		block(f,Vector3(0,8,0),Vector3(23,2.2,1),"141931")
-		block(f,Vector3(0,6.85,0),Vector3(23,.24,1),ink)
-		block(f,Vector3(0,.055,0),Vector3(22,.03,.66),ink)
-		var label=Label3D.new()
-		label.text="STOP   0%d   ▼" % (i+1) if i<6 else "F I N I S H"
-		label.font_size=96
-		label.pixel_size=.018
-		label.modulate=Color(ink)
-		label.transform=f.translated_local(Vector3(0,8,.53))
-		add_child(label)
-		gates.append(label)
+		if passengers or i==6:
+			for s in [-11,11]:
+				block(f,Vector3(s,4,0),Vector3(.85,8,1),ink)
+			block(f,Vector3(0,8,0),Vector3(23,2.2,1),"141931")
+			block(f,Vector3(0,6.85,0),Vector3(23,.24,1),ink)
+			block(f,Vector3(0,.055,0),Vector3(22,.03,.66),ink)
+			var label=Label3D.new()
+			label.text="STOP   0%d   ▼" % (i+1) if i<6 else "F I N I S H"
+			label.font_size=96
+			label.pixel_size=.018
+			label.modulate=Color(ink)
+			label.transform=f.translated_local(Vector3(0,8,.53))
+			add_child(label)
+			gates.append(label)
 		for lane in [-6,0,6]:
 			var m=MeshInstance3D.new()
 			m.mesh=BoxMesh.new()

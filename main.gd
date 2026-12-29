@@ -64,7 +64,7 @@ func track():
 	if road: road.queue_free()
 	road=Road.new()
 	add_child(road)
-	road.build(zone,loop)
+	road.build(zone,loop,mode!=2)
 
 func menu():
 	state="menu"
@@ -92,38 +92,103 @@ func change(dir):
 	if row<3: track()
 	preview()
 
+const HOLD_TIME=.21
+var lane_target=-3.0
+var held=false
+var pressed_at=0.0
+var swipe_start=0.0
+var swipe_dx=0.0
+var struck=false
+var boarded=[]
+var busy={}
+
+func capture(on):
+	held=false
+	struck=false
+	swipe_dx=0
+	Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
+
+func pause_race():
+	state="paused" if state=="race" else "race"
+	capture(state=="race")
+
+func next_result():
+	if mode==4 and heat<2:
+		heat+=1
+		zone=(zone+1)%4
+		begin()
+	else: menu()
+
+func braking():
+	return held and not struck and timer-pressed_at>=HOLD_TIME
+
+func strike(side):
+	var b=fleet[0]
+	struck=true
+	if b.loading>0 or b.v<5: return
+	lane_target=clampf(b.x+side*4,-9,9)
+	b.vx=side*26
+	for rival in fleet:
+		var gap=(rival.x-b.x)*side
+		if rival.out or rival.rank or rival.loading>0 or gap<=0 or gap>7 or absf(rival.d-b.d)>8: continue
+		if rival.shield>0:
+			tell("Blocked")
+			return
+		rival.immune=0
+		hurt(rival,14*b.s[3]/rival.s[3])
+		rival.vx=side*32
+		rival.v*=.8
+		b.immune=.4
+		tell("Side hit!")
+		return
+	tell("Side dash")
+
 func _input(e):
-	if e is InputEventMouseButton and e.pressed and state=="menu":
-		var p=e.position
-		if p.x<480 and p.y>=210 and p.y<540:
-			row=int((p.y-210)/66)
-			change(-1 if p.x<110 else 1)
-		elif p.x<480 and p.y>565: start()
-	if not e is InputEventKey or not e.pressed or e.echo: return
-	var k=e.keycode
-	if k==KEY_ESCAPE:
-		if state=="race": state="paused"
-		elif state=="paused": state="race"
+	if e is InputEventMouseMotion and state=="race":
+		var dx=e.relative.x
+		lane_target=clampf(lane_target+dx*.029,-9,9)
+		if timer>=0 and (held or e.shift_pressed) and not struck:
+			if timer-swipe_start>.12 or swipe_dx*dx<0:
+				swipe_start=timer
+				swipe_dx=0
+			swipe_dx+=dx
+			if absf(swipe_dx)>=85: strike(signf(swipe_dx))
+		elif not held and not e.shift_pressed:
+			struck=false
+			swipe_dx=0
+		return
+	if e is InputEventMouseButton:
+		if e.button_index==MOUSE_BUTTON_RIGHT and e.pressed:
+			if state in ["race","paused"]: pause_race()
+			elif state=="results": menu()
+			return
+		if e.button_index!=MOUSE_BUTTON_LEFT: return
+		if state=="race" and timer>=0:
+			if e.pressed:
+				held=true
+				struck=false
+				pressed_at=timer
+				swipe_start=timer
+				swipe_dx=0
+			elif held:
+				if not struck and not braking():
+					if fleet[0].item: fire(fleet[0])
+					else: ability(fleet[0])
+				held=false
+				struck=false
+			return
+		if not e.pressed: return
+		if state=="paused": menu()
+		elif state=="results": next_result()
+		elif state=="menu":
+			var p=e.position
+			if p.x<480 and p.y>=210 and p.y<540:
+				row=int((p.y-210)/66)
+				change(-1 if p.x<110 else 1)
+			elif p.x<480 and p.y>565: start()
+	if e is InputEventKey and e.keycode==KEY_ESCAPE and e.pressed and not e.echo:
+		if state in ["race","paused"]: pause_race()
 		elif state=="results": menu()
-		return
-	if state=="paused":
-		if k==KEY_M: menu()
-		return
-	if state=="menu":
-		if k in [KEY_UP,KEY_W]: row=posmod(row-1,5)
-		if k in [KEY_DOWN,KEY_S]: row=(row+1)%5
-		if k in [KEY_LEFT,KEY_A]: change(-1)
-		if k in [KEY_RIGHT,KEY_D]: change(1)
-		if k in [KEY_ENTER,KEY_SPACE]: start()
-	elif state=="results" and k==KEY_ENTER:
-		if mode==4 and heat<2:
-			heat+=1
-			zone=(zone+1)%4
-			begin()
-		else: menu()
-	elif state=="race" and timer>=0:
-		if k==KEY_SPACE: ability(fleet[0])
-		if k==KEY_E: fire(fleet[0])
 
 func start():
 	heat=0
@@ -138,6 +203,10 @@ func begin():
 	track()
 	state="race"
 	timer=-3
+	capture(true)
+	lane_target=-3
+	boarded=[0,0,0,0,0,0]
+	busy.clear()
 	flash=0
 	finishers=0
 	arrivals=[]
@@ -157,7 +226,7 @@ func begin():
 func dict_bus(i,t,node):
 	return {"id":i,"t":t,"pilot":driver if i==0 else i%4,"node":node,"s":SPEC[t],
 		"d":-floori((7-i)/2.0)*11.0,"x":-3.0 if i%2==0 else 3.0,"v":0.0,"vx":0.0,
-		"hp":float(SPEC[t][4]),"riders":0,"rating":100.0,"stop":0,"rank":0,
+		"loading":0.0,"resume":0.0,"hp":float(SPEC[t][4]),"riders":0,"rating":100.0,"stop":0,"rank":0,
 		"out":false,"cd":0.0,"boost":0.0,"shield":0.0,"item":false,"immune":0.0,"points":0}
 
 func pose(b):
@@ -221,14 +290,19 @@ func fire(b):
 
 func drive(b,dt):
 	var ai=b.id!=0 or demo
-	var gas=ai or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
-	var brake=not ai and (Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
-	var steer=float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT))-float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+	if b.loading>0:
+		b.loading=maxf(0,b.loading-dt)
+		if b.loading==0: b.v=b.resume
+		return
+	var brake=not ai and braking()
+	var steer=clampf((lane_target-b.x)*.45,-1,1)
 	if ai:
 		var lane=7*sin(b.d*.012+b.id*2.4)
 		for item in road.items:
 			if item[2].visible and item[0]>b.d and item[0]-b.d<75 and absf(b.x-item[1])<3:
 				lane=item[1]
+		if mode!=2 and b.stop<6 and road.length*(b.stop+1)/7-b.d<125:
+			lane=0 if b.riders>=b.s[5] else (-6 if (b.id+b.stop)%2 else 6)
 		steer=clampf((lane-b.x)*.32,-1,1)
 		if timer>2+b.id*.37:
 			if b.t!=1 or b.hp<70: ability(b)
@@ -236,7 +310,8 @@ func drive(b,dt):
 	for field in ["cd","boost","shield","immune"]: b[field]=maxf(0,b[field]-dt)
 	var top=b.s[0]*(1.08 if b.pilot==0 else 1.0)*(1.3 if b.boost>0 else 1.0)
 	if ai: top*=clampf(.91+(fleet[0].d-b.d)*.00045,.86,1.04)
-	b.v=move_toward(b.v,top if gas and not brake else 0.0,dt*(55 if brake else (b.s[1]*(1.2 if b.pilot==3 else 1.0) if gas else 12)))
+	var accel=b.s[1]*(1.2 if b.pilot==3 else 1.0)
+	b.v=move_toward(b.v,0.0 if brake else top,dt*(47 if brake else accel))
 	var drift=road.frame(b.d).basis.x.dot(road.frame(b.d+14).basis.z)*b.v*1.4
 	b.vx=lerpf(b.vx,steer*b.s[2]*(1.15 if b.pilot==1 else 1.0)*minf(1,b.v/14)+drift,dt*6)
 	b.x+=b.vx*dt
@@ -254,14 +329,23 @@ func drive(b,dt):
 			item[2].hide()
 			b.item=true
 	if b.stop<6 and b.d>=road.length*(b.stop+1)/7:
-		var gain=mini(b.s[5]-b.riders,[10,8,6,5,4,3,2,1][arrivals[b.stop]])
-		arrivals[b.stop]+=1
+		var index=b.stop
+		arrivals[index]+=1
 		b.stop+=1
-		if mode!=2:
-			if not ai and mode!=3 and Input.is_key_pressed(KEY_SHIFT): gain=0
-			b.riders+=gain
-			if gain>0: b.v*=.84
-			if b.id==0: tell("+%d riders    •    Stop %d/6"%[gain,b.stop])
+		if mode!=2 and b.riders<b.s[5]:
+			var bay=index*2+int(b.x>0)
+			if absf(absf(b.x)-6)<=2.9 and busy.get(bay,0.0)<=timer:
+				var gain=mini(b.s[5]-b.riders,[10,8,6,5,4,3,2,1][boarded[index]])
+				boarded[index]+=1
+				b.riders+=gain
+				b.loading=.45
+				busy[bay]=timer+b.loading
+				b.resume=b.v
+				b.v=0
+				b.vx=0
+				if b.id==0: tell("+%d riders    •    Stop %d/6"%[gain,b.stop])
+			elif mode==3:
+				b.rating=maxf(0,b.rating-12)
 	if b.d>=total_distance:
 		finishers+=1
 		b.rank=finishers
@@ -290,6 +374,7 @@ func tick(dt):
 		for b in fleet: totals[b.id]+=b.points
 		if mode==4: standings.sort_custom(func(a,b): return totals[a.id]>totals[b.id])
 		state="results"
+		capture(false)
 
 func advance_field(dt):
 	for b in fleet:
@@ -298,6 +383,7 @@ func advance_field(dt):
 		if a.out or a.rank: continue
 		for b in fleet:
 			if b.id<=a.id or b.out or b.rank: continue
+			if a.loading>0 or b.loading>0: continue
 			if absf(a.x-b.x)<3 and absf(a.d-b.d)<8:
 				var side=1 if a.x>b.x else -1
 				a.vx=side*10/a.s[3]
@@ -332,6 +418,8 @@ func _process(dt):
 		cam.position=f*Vector3(b.x*.86,6.3,12.4)
 		cam.look_at(f*Vector3(b.x*.76,1.15,-10))
 		cam.fov=65+b.v*.18
+		for i in road.bays.size():
+			road.bays[i].material_override.albedo_color=Color("ff3344") if busy.get(i,-4)>timer else Color("21ed87")
 		for rival in fleet:
 			if rival.id and not rival.out and not rival.rank:
 				rival.node.visible=not (b.d-rival.d>4 and b.d-rival.d<18 and absf(rival.x-b.x)<3.6)

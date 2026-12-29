@@ -39,7 +39,7 @@ func _draw():
 			txt("‹    ›",377,y+39,23,GOLD if selected else ICE)
 		bar(46,570,397,65,GOLD)
 		txt("START RACE       →",68,614,31,NIGHT)
-		txt("↑ ↓  Select     ← →  Change     Enter  Start",48,675,15,ICE)
+		txt("Click a row to change     •     Click Start",48,675,15,ICE)
 		bar(605,40,635,53,NIGHT)
 		txt(g.RULES[g.mode],627,75,21)
 		bar(552,545,688,143,NIGHT)
@@ -65,7 +65,7 @@ func _draw():
 			bar(234,y-28,810,41,Color("304565") if a.id else Color("665220"))
 			txt("%d   %s   %s"%[i+1,g.NAMES[a.t],"YOU" if not a.id else "#%02d"%(a.id+1)],246,y,20,Color(g.COLORS[a.t]) if a.id else GOLD)
 			for j in 4: txt(["OUT" if a.out else a.rank,a.riders,a.points,g.totals[a.id]][j],568+j*127,y,20)
-		txt("ENTER    Next race" if g.mode==4 and g.heat<2 else "ENTER    Main menu",240,665,24,GOLD)
+		txt("Click    Next race" if g.mode==4 and g.heat<2 else "Click    Main menu",240,665,24,GOLD)
 		return
 	bar(22,22,278,133,NIGHT)
 	txt("%d / 8"%(g.standings.find(b)+1),39,77,43,GOLD)
@@ -73,16 +73,28 @@ func _draw():
 	txt("LAP  %d / 2"%(1+int(b.d>=g.road.length)) if g.mode==2 else "RIDERS   %d / %d"%[b.riders,b.s[5]],41,110,21)
 	txt("RATING   %d"%b.rating if g.mode==3 else ("STOP   %d / 6"%b.stop if g.mode!=2 else "CIRCUIT"),41,139,18,ICE)
 	bar(984,22,274,109,NIGHT)
-	txt("SPACE   "+(g.POWER[b.t] if b.cd<=0 else "%.1f s"%b.cd),1000,55,18,GOLD)
-	txt("E    Pulse" if b.item else "E    Find a cyan cube",1000,87,17)
+	txt(("Power   " if b.item else "Tap   ")+(g.POWER[b.t] if b.cd<=0 else "%.1f s"%b.cd),1000,55,18,GOLD)
+	txt("Tap   Pulse" if b.item else "Cyan cube = Pulse",1000,87,17)
 	txt("Shield active" if b.shield>0 else g.ZONES[g.zone],1000,114,15,ICE)
 	bar(380,40,520,7,NIGHT)
 	for a in g.fleet:
 		if not a.out: draw_circle(Vector2(380+520*maxf(a.d,0)/g.total_distance,43),6 if a.id else 10,Color.WHITE if a.id else GOLD)
 	bar(0,654,1280,66,NIGHT)
-	txt("WASD   Drive     Shift   Skip stop     Space   Ability     E   Attack     Esc   Pause",31,695,19)
+	txt("Mouse   Steer     Tap   Use     Hold   Brake     Hold + flick   Strike     Right click   Pause",31,695,19)
 	txt("%03d km/h"%int(b.v*3.6),1045,700,33,GOLD)
+	if g.mode!=2 and b.stop<6 and b.riders<b.s[5]:
+		var distance=g.road.length*(b.stop+1)/7-b.d
+		if distance<190:
+			bar(424,72,432,50,NIGHT)
+			txt("Green bays   •   %d m"%ceili(distance),514,105,22)
+			for side in 2:
+				var open=g.busy.get(b.stop*2+side,-4)<=g.timer
+				bar(439+side*363,85,36,24,Color("21ed87") if open else Color("ff3344"))
+				if absf(b.x-(-6 if side==0 else 6))<=2.9:
+					bar(439+side*363,112,36,4,Color.WHITE)
 	if g.mode==1: txt("CUTS   3 / 5",40,186,18,GOLD)
-	if g.flash>0: banner(g.notice,203)
+	if b.loading>0: banner("Boarding…",203)
+	elif g.braking(): banner("Braking",203)
+	elif g.flash>0: banner(g.notice,203)
 	if g.timer<0: banner(str(ceili(-g.timer)),315)
-	if g.state=="paused": banner("ESC  Resume   M  Menu",337)
+	if g.state=="paused": banner("Right resume / Left exit",337)
